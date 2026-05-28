@@ -1,0 +1,147 @@
+// ----------------------------------------------------------
+//                        CONSTANTES
+// ----------------------------------------------------------
+const byte LED_VERMELHO = 2,    // VERMELHO dos carros
+       LED_AMARELO = 3,         // AMARELO dos carros
+       LED_VERDE = 4,           // VERDE dos carros
+       LED_BRANCO = 8,          // LED branco (iluminação da faixa)
+       SOM = 6,                 // Buzzer (feedback sonoro)
+       LED_AZUL = 5,            // AZUL do pedestre
+       BOTAO = 7;               // Botão físico (substitui o PIR)
+
+const long tempoMinimoVerde = 10000;  // 10 segundos de verde mínimo antes de fechar
+const long tempoAmarelo = 3000;       // 3 segundos de amarelo
+const long tempoPedestre = 8000;      // 8 segundos de travessia (tempo fixo)
+
+// ----------------------------------------------------------
+//                        VARIÁVEIS
+// ----------------------------------------------------------
+bool pedidoPendente = false;    // Pedido aguardando
+bool cicloAtivo = false;        // Ciclo de fechamento em andamento?
+bool travessiaAtiva = false;    // Travessia acontecendo agora?
+
+unsigned long tempoUltimaMudanca = 0;
+int estadoAtual = 0;            // 0 = Verde, 1 = Amarelo, 2 = Vermelho/Azul
+
+// ----------------------------------------------------------
+//                  Função de Inicialização
+// ----------------------------------------------------------
+void setup() {
+  pinMode(LED_VERMELHO, OUTPUT);
+  pinMode(LED_AMARELO, OUTPUT);
+  pinMode(LED_VERDE, OUTPUT);
+  pinMode(LED_AZUL, OUTPUT);
+  pinMode(LED_BRANCO, OUTPUT);
+  pinMode(SOM, OUTPUT);
+  pinMode(BOTAO, INPUT_PULLUP);   // Botão com pull-up interno
+
+  Serial.begin(9600);
+  Serial.println("Sistema com Botão Tradicional");
+
+  // Pisca todos os LEDs 3 vezes na inicialização
+  for (int i = 0; i < 3; i++) {
+    digitalWrite(LED_VERMELHO, HIGH);
+    digitalWrite(LED_AMARELO, HIGH);
+    digitalWrite(LED_VERDE, HIGH);
+    digitalWrite(LED_AZUL, HIGH);
+    digitalWrite(LED_BRANCO, HIGH);
+    delay(250);
+    digitalWrite(LED_VERMELHO, LOW);
+    digitalWrite(LED_AMARELO, LOW);
+    digitalWrite(LED_VERDE, LOW);
+    digitalWrite(LED_AZUL, LOW);
+    digitalWrite(LED_BRANCO, LOW);
+    delay(250);
+  }
+
+  // Estado inicial: VERDE para carros, tudo apagado para pedestres
+  digitalWrite(LED_VERDE, HIGH);
+  digitalWrite(LED_VERMELHO, LOW);
+  digitalWrite(LED_AMARELO, LOW);
+  digitalWrite(LED_AZUL, LOW);
+  digitalWrite(LED_BRANCO, LOW);
+  noTone(SOM);
+
+  estadoAtual = 0;
+  tempoUltimaMudanca = millis();
+}
+
+// ----------------------------------------------------------
+//                       Função Loop
+// ----------------------------------------------------------
+void loop() {
+  unsigned long agora = millis();
+
+  // 1. Verifica se o botão foi pressionado (lógica de borda de descida)
+  static bool ultimoEstadoBotao = HIGH;   // Para detectar pressionamento
+  bool estadoBotao = digitalRead(BOTAO);
+  
+  // Detecta a transição de HIGH (solto) para LOW (pressionado)
+  if (estadoBotao == LOW && ultimoEstadoBotao == HIGH) {
+    // Botão pressionado! Registra pedido, se possível
+    if (!cicloAtivo && !travessiaAtiva && !pedidoPendente && estadoAtual == 0) {
+      pedidoPendente = true;
+      // Feedback visual e sonoro
+      digitalWrite(LED_BRANCO, HIGH);
+      tone(SOM, 2000, 200);   // Bipe curto agudo
+      delay(100);
+      digitalWrite(LED_BRANCO, LOW);
+      Serial.println("Botao pressionado! Pedido registrado. Aguardando tempo mínimo de verde.");
+    } else {
+      Serial.println("Botao pressionado, mas sistema nao pode atender agora (ciclo ativo ou travessia)");
+    }
+  }
+  ultimoEstadoBotao = estadoBotao;
+
+  // 2. Máquina de estados do semáforo
+  switch (estadoAtual) {
+    
+    case 0: // 🔵 VERDE (carros passando)
+      if (pedidoPendente && (agora - tempoUltimaMudanca >= tempoMinimoVerde)) {
+        cicloAtivo = true;
+        estadoAtual = 1;
+        tempoUltimaMudanca = agora;
+
+        digitalWrite(LED_VERDE, LOW);
+        digitalWrite(LED_AMARELO, HIGH);
+
+        Serial.println("Tempo minimo atingido. Iniciando ciclo: AMARELO");
+      }
+      break;
+
+    case 1: // 🟡 AMARELO
+      if (agora - tempoUltimaMudanca >= tempoAmarelo) {
+        estadoAtual = 2;
+        tempoUltimaMudanca = agora;
+
+        digitalWrite(LED_AMARELO, LOW);
+        digitalWrite(LED_VERMELHO, HIGH);
+        digitalWrite(LED_AZUL, HIGH);
+        digitalWrite(LED_BRANCO, HIGH);   // Ilumina a faixa
+        tone(SOM, 1000, 200);            // Bipe longo indicando travessia liberada
+
+        travessiaAtiva = true;
+        Serial.println("TRAVESSIA LIBERADA - Vermelho carros / Azul pedestre");
+      }
+      break;
+
+    case 2: // 🔴 VERMELHO + AZUL/BRANCO (pedestre atravessa)
+      if (agora - tempoUltimaMudanca >= tempoPedestre) {
+        estadoAtual = 0;
+        tempoUltimaMudanca = agora;
+
+        digitalWrite(LED_VERMELHO, LOW);
+        digitalWrite(LED_AZUL, LOW);
+        digitalWrite(LED_BRANCO, LOW);
+        digitalWrite(LED_VERDE, HIGH);
+        noTone(SOM);
+
+        travessiaAtiva = false;
+        cicloAtivo = false;
+        pedidoPendente = false;   // Pedido atendido
+
+        Serial.println("Travessia finalizada. Voltando ao VERDE.");
+      }
+      break;
+  }
+}
